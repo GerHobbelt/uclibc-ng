@@ -110,7 +110,7 @@ libm_CSRC := \
 	w_scalb.c w_scalbf.c w_scalbl.c 
 
 ifeq ($(UCLIBC_HAS_FENV),y)
-	libm_CSRC += k_standard.c k_standardf.c k_standardl.c
+	libm_CSRC += k_standard.c k_standardf.c k_standardl.c ftestexceptflag.c
 endif
 
 FL_MOBJ := \
@@ -264,6 +264,12 @@ LD_MOBJ += \
 	y1l.o \
 	ynl.o
 endif
+
+# ISO C23; each file has the double, float and long double forms.
+libm_CSRC += $(addprefix c23/,roundeven.c nextup.c llogb.c fromfp.c \
+	fmaximum.c totalorder.c payload.c canonicalize.c sinpi.c asinpi.c \
+	exp10m1.c log2p1.c rootn.c fadd.c faddl.c)
+subdirs += libm/c23
 
 else
 
