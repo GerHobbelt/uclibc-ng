@@ -570,6 +570,15 @@ extern void _Exit (int __status) __THROW __attribute__ ((__noreturn__));
 __END_NAMESPACE_C99
 #endif
 
+#ifdef __USE_ISOC11
+/* Register a function to be called by `quick_exit'.  */
+extern int at_quick_exit (void (*__func) (void)) __THROW __nonnull ((1));
+
+/* Call the functions registered with `at_quick_exit' in reverse order,
+   then `_Exit' with STATUS; no `atexit' handlers, no stdio flush.  */
+extern void quick_exit (int __status) __THROW __attribute__ ((__noreturn__));
+#endif
+
 
 __BEGIN_NAMESPACE_STD
 /* Return the value of envariable NAME, or NULL if it doesn't exist.  */
@@ -1000,6 +1009,44 @@ extern int __drand48_iterate (unsigned short int xsubi[3], struct drand48_data *
 
 /* Global state for non-reentrant functions.  */
 extern struct drand48_data __libc_drand48_data attribute_hidden;
+#endif
+
+#ifdef __USE_ISOC23
+/* C23 has these in <stdlib.h> as well as in <threads.h>.  */
+# ifndef __once_flag_defined
+#  define __once_flag_defined 1
+typedef struct
+{
+  int __data;
+} __attribute__ ((__aligned__ (4))) once_flag;
+#  define ONCE_FLAG_INIT { 0 }
+# endif
+
+/* Call FUNC exactly once, even if invoked from several threads.  All
+   calls must use the same FLAG.  */
+extern void call_once (once_flag *__flag, void (*__func) (void));
+
+/* Free memory obtained with the given SIZE (and ALIGNMENT).  */
+extern void free_sized (void *__ptr, size_t __size) __THROW;
+extern void free_aligned_sized (void *__ptr, size_t __alignment,
+				size_t __size) __THROW;
+
+/* The alignment of P: the largest power of two dividing its address.  */
+extern size_t memalignment (const void *__p) __THROW;
+
+# ifdef __UCLIBC_HAS_FLOATS__
+/* Write FP to S like snprintf with FORMAT, which may only be
+   "%[.precision]" followed by one of aAeEfFgG.  */
+extern int strfromd (char *__restrict __s, size_t __n,
+		     const char *__restrict __format, double __fp)
+     __THROW __nonnull ((3));
+extern int strfromf (char *__restrict __s, size_t __n,
+		     const char *__restrict __format, float __fp)
+     __THROW __nonnull ((3));
+extern int strfroml (char *__restrict __s, size_t __n,
+		     const char *__restrict __format, long double __fp)
+     __THROW __nonnull ((3));
+# endif
 #endif
 
 #endif /* don't just need malloc and calloc */
