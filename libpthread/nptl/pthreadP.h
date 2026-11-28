@@ -337,6 +337,9 @@ extern void __deallocate_stack (struct pthread *pd)
    function also re-initializes the lock for the stack cache.  */
 extern void __reclaim_stacks (void) attribute_hidden;
 
+/* Install the SIGCANCEL handler, once.  */
+extern void __pthread_sigcancel_init (void) attribute_hidden;
+
 /* Make all threads's stacks executable.  */
 extern int __make_stacks_executable (void **stack_endp)
      internal_function attribute_hidden;
@@ -361,11 +364,9 @@ hidden_proto (__nptl_death_event)
 
 /* Register the generation counter in the libpthread with the libc.  */
 #ifdef TLS_MULTIPLE_THREADS_IN_TCB
-extern void __libc_pthread_init (unsigned long int *ptr,
-				 void (*reclaim) (void));
+extern void __libc_pthread_init (unsigned long int *ptr);
 #else
-extern int *__libc_pthread_init (unsigned long int *ptr,
-				 void (*reclaim) (void));
+extern int *__libc_pthread_init (unsigned long int *ptr);
 
 /* Variable set to a nonzero value if more than one thread runs or ran.  */
 extern int __pthread_multiple_threads attribute_hidden;
