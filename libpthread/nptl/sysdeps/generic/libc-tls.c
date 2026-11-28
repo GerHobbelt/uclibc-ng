@@ -76,8 +76,13 @@ bool _dl_tls_dtv_gaps;
 struct dtv_slotinfo_list *_dl_tls_dtv_slotinfo_list;
 /* Number of modules in the static TLS block.  */
 size_t _dl_tls_static_nelem;
-/* Size of the static TLS block.  */
-size_t _dl_tls_static_size;
+/* Size of the static TLS block.  Initialized, so that it is no common
+   symbol: one would make the linker pull in libdl.os for its definition.  */
+size_t _dl_tls_static_size = 0;
+/* Surplus for modules with IE-model TLS loaded by dlopen; libdl.c
+   defines it, so a program without dlopen has none.  */
+extern const size_t _dl_tls_static_surplus attribute_hidden
+	__attribute__ ((weak));
 /* Size actually allocated in the static TLS block.  */
 size_t _dl_tls_static_used;
 /* Alignment requirement of the static TLS block.  */
@@ -110,9 +115,9 @@ init_slotinfo (void)
 static inline void
 init_static_tls (size_t memsz, size_t align)
 {
-  /* That is the size of the TLS memory for this object.  The initialized
-     value of _dl_tls_static_size is provided by dl-open.c to request some
-     surplus that permits dynamic loading of modules with IE-model TLS.  */
+  /* That is the size of the TLS memory for this object.  The value of
+     _dl_tls_static_size set in __libc_setup_tls is the surplus that
+     permits dynamic loading of modules with IE-model TLS.  */
   GL(dl_tls_static_size) = roundup (memsz + GL(dl_tls_static_size),
 				    TLS_TCB_ALIGN);
   GL(dl_tls_static_used) = memsz;
@@ -138,6 +143,27 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
   size_t max_align = tcbalign;
   size_t tcb_offset;
   ElfW(Phdr) *phdr;
+#if !defined(__FDPIC__) && !defined(SHARED) && defined(STATIC_PIE)
+  ElfW(Addr) load_base = _dl_load_base;
+#endif
+
+  if (&_dl_tls_static_surplus != NULL)
+    GL(dl_tls_static_size) = _dl_tls_static_surplus;
+
+#if !defined(__FDPIC__) && !defined(SHARED) && defined(STATIC_PIE)
+
+  /* reloc_static_pie() sets _dl_load_base only when the program
+     relocates itself; one started through ld-uClibc (noMMU ELF) is
+     relocated by the loader.  The program headers give the load
+     address either way.  */
+  if (_dl_phdr != NULL)
+    for (phdr = _dl_phdr; phdr < &_dl_phdr[_dl_phnum]; ++phdr)
+      if (phdr->p_type == PT_PHDR)
+	{
+	  load_base = (ElfW(Addr)) _dl_phdr - phdr->p_vaddr;
+	  break;
+	}
+#endif
 
   /* Look through the TLS segment if there is any.  */
   if (_dl_phdr != NULL)
@@ -152,7 +178,7 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
 #else
 	  initimage = (void *) phdr->p_vaddr;
 #if !defined(SHARED) && defined(STATIC_PIE)
-	  initimage += _dl_load_base;
+	  initimage += load_base;
 #endif
 #endif
 	  align = phdr->p_align;
@@ -167,9 +193,8 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
      In this case we are right away out of memory and the user gets
      what she/he deserves.
 
-     The initialized value of _dl_tls_static_size is provided by dl-open.c
-     to request some surplus that permits dynamic loading of modules with
-     IE-model TLS.  */
+     _dl_tls_static_size holds the surplus that permits dynamic loading
+     of modules with IE-model TLS.  */
   /* Use mmap instead of sbrk since this commit disables sbrk area
      for FDPIC MMU-less platforms:
      fs/binfmt_elf_fdpic.c: fix brk area overlap with stack on NOMMU
@@ -180,8 +205,13 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
    */
 # if defined(TLS_TCB_AT_TP)
   /* The thread pointer is the TLS block's end; the block below it is
-     laid out for a thread pointer aligned like its most aligned part.  */
-  tcb_offset = roundup (memsz + GL(dl_tls_static_size), max_align);
+     laid out for a thread pointer aligned like its most aligned part.
+     The program's own block is rounded up first and the surplus added
+     to that, the way the loader counts: rounding the sum instead can
+     swallow the whole surplus when p_align is large -- 128 bytes of
+     TLS at an alignment of 4096 leaves none of 2048.  */
+  tcb_offset = roundup (roundup (memsz, align ?: 1)
+			+ GL(dl_tls_static_size), max_align);
 #  if defined(__FDPIC__) || (!defined(__ARCH_USE_MMU__) && defined(STATIC_PIE))
   tlsblock = mmap (NULL, tcb_offset + tcbsize + max_align,
                    PROT_READ|PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -190,14 +220,19 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
 #  endif
 # elif defined(TLS_DTV_AT_TP)
   tcb_offset = roundup (tcbsize, align ?: 1);
+  /* Likewise the rounded size here: the layout below uses it, and
+     reserving the raw one leaves the surplus partly outside the
+     block that was asked for.  */
 #  if defined(__FDPIC__) || (!defined(__ARCH_USE_MMU__) && defined(STATIC_PIE))
-  tlsblock = mmap (NULL, tcb_offset + memsz + max_align + TLS_PRE_TCB_SIZE + GL(dl_tls_static_size),
+  tlsblock = mmap (NULL, tcb_offset + roundup (memsz, align ?: 1) + max_align
+                   + TLS_PRE_TCB_SIZE + GL(dl_tls_static_size),
                    PROT_READ|PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 #  else
-  tlsblock = sbrk (tcb_offset + memsz + max_align
+  tlsblock = sbrk (tcb_offset + roundup (memsz, align ?: 1) + max_align
 		     + TLS_PRE_TCB_SIZE + GL(dl_tls_static_size));
 #  endif
-  memset(tlsblock, '\0', tcb_offset + memsz + max_align + TLS_PRE_TCB_SIZE + GL(dl_tls_static_size));
+  memset(tlsblock, '\0', tcb_offset + roundup (memsz, align ?: 1) + max_align
+         + TLS_PRE_TCB_SIZE + GL(dl_tls_static_size));
   tlsblock += TLS_PRE_TCB_SIZE;
 # else
   /* In case a model with a different layout for the TCB and DTV
@@ -269,30 +304,19 @@ __libc_setup_tls (size_t tcbsize, size_t tcbalign)
   memsz = roundup (memsz, align ?: 1);
 
 # if defined(TLS_TCB_AT_TP)
-  memsz += tcbsize;
+  /* Count it as _dl_determine_tlsoffset does: _dl_tls_static_used is
+     what lies below the thread pointer, and the TCB above it only adds
+     to the size.  The size is the main thread's block, so that
+     _dl_try_allocate_static_tls hands out exactly its surplus.  */
+  GL(dl_tls_static_size) = tcb_offset + TLS_TCB_SIZE;
+  GL(dl_tls_static_used) = memsz;
+  GL(dl_tls_static_align) = MAX (TLS_TCB_ALIGN, max_align);
+  GL(dl_tls_static_nelem) = GL(dl_tls_max_dtv_idx);
 # elif defined(TLS_DTV_AT_TP)
   memsz += tcb_offset;
-# endif
-
   init_static_tls (memsz, MAX (TLS_TCB_ALIGN, max_align));
+# endif
 }
 
-/* This is called only when the data structure setup was skipped at startup,
-   when there was no need for it then.  Now we have dynamically loaded
-   something needing TLS, or libpthread needs it.  */
-int
-internal_function
-_dl_tls_setup (void)
-{
-  init_slotinfo ();
-  init_static_tls (
-# if defined(TLS_TCB_AT_TP)
-		   TLS_TCB_SIZE,
-# else
-		   0,
-# endif
-		   TLS_TCB_ALIGN);
-  return 0;
-}
 
 #endif
